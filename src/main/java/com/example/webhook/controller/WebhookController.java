@@ -1,6 +1,7 @@
 package com.example.webhook.controller;
 
-import java.util.HashMap;
+import java.security.GeneralSecurityException;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.springframework.http.ResponseEntity;
@@ -9,21 +10,89 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.beans.factory.annotation.Value;
 
 import com.example.webhook.dto.PaymentWebhook;
+import com.example.webhook.security.HmacService;
 
-import jakarta.validation.Valid;
+import jakarta.validation.Validator;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 @RestController
 @RequestMapping("/webhook")
 public class WebhookController {
+
+    private final HmacService hmacService;
+
+    @Value("${webhook.secret}")
+    private String webhookSecret;
+
+    private final ObjectMapper objectMapper;
+
+    private final Validator validator;
+
+    public WebhookController(HmacService hmacService, ObjectMapper objectMapper, Validator validator) {
+        this.hmacService = hmacService;
+        this.objectMapper = objectMapper;
+        this.validator = validator;
+    }
+
     @PostMapping("/payments")
-    public ResponseEntity<Map<String, String>> receivePaymentWebhook(
-        @Valid @RequestBody PaymentWebhook payload,
+    public ResponseEntity<Map<String, Object>> receivePaymentWebhook(
+        @RequestBody byte[] originalPayload,
         @RequestHeader("X-Signature") String signature,
         @RequestHeader("X-Event-Id") String eventId
     ) {
-        Map<String, String> response = Map.of(
+        try{
+            boolean isValidSignature = hmacService.verifySignature(originalPayload, webhookSecret, signature);
+
+            if(!isValidSignature){
+                return ResponseEntity.status(401).body(
+                    Map.<String, Object>of("Message", "Invalid webhook signature")
+                );
+            }
+        }catch(GeneralSecurityException e){
+            return ResponseEntity.internalServerError().body(
+                Map.<String, Object>of("Message", "Unable to verify webhook signature")
+            );
+        }
+        
+        PaymentWebhook payload; 
+
+        try{
+            payload = objectMapper.readValue(originalPayload, PaymentWebhook.class);
+        }catch(JacksonException e){
+            return ResponseEntity.badRequest().body(
+                Map.<String, Object>of("Message", "Invalid JSON payload")
+            );
+        }
+
+        var violations = validator.validate(payload);
+
+        if(payload == null){
+            return ResponseEntity.badRequest().body(
+                Map.<String, Object>of("Message", "Webhook payload cannot be null")
+            );
+        }
+
+        if(!violations.isEmpty()){
+
+            Map<String, String> errors = new LinkedHashMap<>();
+
+            for(var violation : violations){
+                errors.put(violation.getPropertyPath().toString(), violation.getMessage());
+            }
+            
+            Map<String, Object> response = new LinkedHashMap<>();
+
+            response.put("Message", "Webhook validation failed");
+            response.put("errors", errors);
+
+            return ResponseEntity.badRequest().body(response);
+        }
+
+        Map<String, Object> response = Map.of(
             "Signature", signature,
             "Event ID", eventId,
             "Event", payload.event(),

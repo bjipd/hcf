@@ -1,3 +1,6 @@
 spring:
   application:
     name: webhook
+
+webhook:
+  secret: ${WEBHOOK_SECRET}
