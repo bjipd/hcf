@@ -17,7 +17,6 @@ import jakarta.validation.Valid;
 @RestController
 @RequestMapping("/webhook")
 public class WebhookController {
-    
     @PostMapping("/payments")
     public ResponseEntity<Map<String, String>> receivePaymentWebhook(
         @Valid @RequestBody PaymentWebhook payload,
