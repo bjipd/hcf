@@ -8,8 +8,8 @@ public record PaymentWebhook(
     @NotBlank
     String event,
 
-    @NotNull
-    @Valid
+    @NotNull // because it has int and double fields, we use NotNull to ensure the object is not null
+    @Valid //we use valid for objects that have their own validation constraints
     PaymentData data
 ) {
     
