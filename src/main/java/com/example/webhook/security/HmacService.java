@@ -66,4 +66,47 @@ public class HmacService {
             receivedSignature.getBytes(StandardCharsets.UTF_8)
         );
     }
+
+    public boolean verifySignature(
+        byte[] payload,
+        String timestamp, String secret,
+        String receivedSignature, String eventId
+    ) throws GeneralSecurityException{
+        
+            byte[] timestampBytes = timestamp.getBytes(StandardCharsets.UTF_8);
+            byte[] eventIdBytes = eventId.getBytes(StandardCharsets.UTF_8);
+            byte[] separator = ".".getBytes(StandardCharsets.UTF_8);
+
+            byte[] signedPayload = new byte[
+                eventIdBytes.length + separator.length + timestampBytes.length + separator.length + payload.length
+            ];
+
+            int position = 0; 
+
+            System.arraycopy(eventIdBytes, 0, signedPayload, position, eventIdBytes.length);
+
+            position += eventIdBytes.length; 
+
+            System.arraycopy(separator, 0, signedPayload, position, separator.length);
+
+            position += separator.length;
+
+            System.arraycopy(timestampBytes, 0, signedPayload, position, timestampBytes.length);
+
+            position += timestampBytes.length;
+
+            System.arraycopy(separator, 0, signedPayload, position, separator.length);
+
+            position += separator.length; 
+
+            System.arraycopy(payload, 0, signedPayload, position, payload.length);
+
+            //Generate the expected signature 
+            String expectedSignature = generateSignature(signedPayload, secret);
+
+            return MessageDigest.isEqual(
+                expectedSignature.getBytes(StandardCharsets.UTF_8), 
+                receivedSignature.getBytes(StandardCharsets.UTF_8)
+            );
+    }
 }
