@@ -69,20 +69,37 @@ public class HmacService {
 
     public boolean verifySignature(
         byte[] payload,
-        String timestamp,
-        String secret,
-        String receivedSignature) throws GeneralSecurityException{
+        String timestamp, String secret,
+        String receivedSignature, String eventId
+    ) throws GeneralSecurityException{
         
             byte[] timestampBytes = timestamp.getBytes(StandardCharsets.UTF_8);
-
+            byte[] eventIdBytes = eventId.getBytes(StandardCharsets.UTF_8);
             byte[] separator = ".".getBytes(StandardCharsets.UTF_8);
 
-            // Combine timestamp, separator and original payload.
-            byte[] signedPayload = new byte[timestampBytes.length + separator.length + payload.length];
+            byte[] signedPayload = new byte[
+                eventIdBytes.length + separator.length + timestampBytes.length + separator.length + payload.length
+            ];
 
-            System.arraycopy(timestampBytes, 0, signedPayload, 0, timestampBytes.length);
-            System.arraycopy(separator, 0, signedPayload, timestampBytes.length, separator.length);
-            System.arraycopy(payload, 0, signedPayload, timestampBytes.length + separator.length, payload.length);
+            int position = 0; 
+
+            System.arraycopy(eventIdBytes, 0, signedPayload, position, eventIdBytes.length);
+
+            position += eventIdBytes.length; 
+
+            System.arraycopy(separator, 0, signedPayload, position, separator.length);
+
+            position += separator.length;
+
+            System.arraycopy(timestampBytes, 0, signedPayload, position, timestampBytes.length);
+
+            position += timestampBytes.length;
+
+            System.arraycopy(separator, 0, signedPayload, position, separator.length);
+
+            position += separator.length; 
+
+            System.arraycopy(payload, 0, signedPayload, position, payload.length);
 
             //Generate the expected signature 
             String expectedSignature = generateSignature(signedPayload, secret);

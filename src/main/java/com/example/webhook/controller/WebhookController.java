@@ -63,7 +63,7 @@ public class WebhookController {
             }
 
             boolean isValidSignature = hmacService.verifySignature(
-                originalPayload, timestamp, webhookSecret, signature
+                originalPayload, timestamp, webhookSecret, signature, eventId
             );
 
             if(!isValidSignature){
