@@ -2,5 +2,13 @@ spring:
   application:
     name: webhook
 
+  datasource:
+    url: jdbc:sqlite:./data/webhook.db
+    driver-class-name: org.sqlite.JDBC
+
+  sql:
+    init:
+      mode: always
+
 webhook:
   secret: ${WEBHOOK_SECRET}
