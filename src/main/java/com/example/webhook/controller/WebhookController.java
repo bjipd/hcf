@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Value;
 
 import com.example.webhook.dto.PaymentWebhook;
 import com.example.webhook.security.HmacService;
+import com.example.webhook.security.TimestampService;
 
 import jakarta.validation.Validator;
 import tools.jackson.core.JacksonException;
@@ -32,20 +33,38 @@ public class WebhookController {
 
     private final Validator validator;
 
-    public WebhookController(HmacService hmacService, ObjectMapper objectMapper, Validator validator) {
+    private final TimestampService timestampService;
+
+    public WebhookController(
+        HmacService hmacService, 
+        ObjectMapper objectMapper, 
+        Validator validator,
+        TimestampService timestampService
+    ) {
         this.hmacService = hmacService;
         this.objectMapper = objectMapper;
         this.validator = validator;
+        this.timestampService = timestampService;
     }
 
     @PostMapping("/payments")
     public ResponseEntity<Map<String, Object>> receivePaymentWebhook(
         @RequestBody byte[] originalPayload,
         @RequestHeader("X-Signature") String signature,
-        @RequestHeader("X-Event-Id") String eventId
+        @RequestHeader("X-Event-Id") String eventId,
+        @RequestHeader("X-Timestamp") String timestamp
     ) {
         try{
-            boolean isValidSignature = hmacService.verifySignature(originalPayload, webhookSecret, signature);
+            boolean isValidTimestamp = timestampService.isTimestampValid(timestamp);
+
+            if(!isValidTimestamp){
+                return ResponseEntity.status(401).body(Map.<String, Object>of(
+            "Message", "Invalid or expired webhook timestamp"));
+            }
+
+            boolean isValidSignature = hmacService.verifySignature(
+                originalPayload, timestamp, webhookSecret, signature
+            );
 
             if(!isValidSignature){
                 return ResponseEntity.status(401).body(
@@ -68,13 +87,13 @@ public class WebhookController {
             );
         }
 
-        var violations = validator.validate(payload);
-
         if(payload == null){
             return ResponseEntity.badRequest().body(
                 Map.<String, Object>of("Message", "Webhook payload cannot be null")
             );
         }
+
+         var violations = validator.validate(payload);
 
         if(!violations.isEmpty()){
 
