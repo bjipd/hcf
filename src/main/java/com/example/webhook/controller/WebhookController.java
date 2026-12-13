@@ -1,8 +1,10 @@
 package com.example.webhook.controller;
 
 import java.security.GeneralSecurityException;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -13,8 +15,10 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.beans.factory.annotation.Value;
 
 import com.example.webhook.dto.PaymentWebhook;
+import com.example.webhook.model.WebhookEvent;
 import com.example.webhook.security.HmacService;
 import com.example.webhook.security.TimestampService;
+import com.example.webhook.service.WebhookEventService;
 
 import jakarta.validation.Validator;
 import tools.jackson.core.JacksonException;
@@ -35,16 +39,20 @@ public class WebhookController {
 
     private final TimestampService timestampService;
 
+    private final WebhookEventService webhookEventService;
+
     public WebhookController(
         HmacService hmacService, 
         ObjectMapper objectMapper, 
         Validator validator,
-        TimestampService timestampService
+        TimestampService timestampService, 
+        WebhookEventService webhookEventService
     ) {
         this.hmacService = hmacService;
         this.objectMapper = objectMapper;
         this.validator = validator;
         this.timestampService = timestampService;
+        this.webhookEventService = webhookEventService;
     }
 
     @PostMapping("/payments")
@@ -93,7 +101,7 @@ public class WebhookController {
             );
         }
 
-         var violations = validator.validate(payload);
+        var violations = validator.validate(payload);
 
         if(!violations.isEmpty()){
 
@@ -109,6 +117,33 @@ public class WebhookController {
             response.put("errors", errors);
 
             return ResponseEntity.badRequest().body(response);
+        }
+
+        //Payload 
+        WebhookEvent webhookEvent = new WebhookEvent(
+            UUID.randomUUID(),
+            "PAYSTACK",
+            eventId,
+            payload.event(),
+            originalPayload,
+            Long.parseLong(timestamp),
+            true,
+            "RECEIVED",
+            Instant.now().getEpochSecond(),
+            null,
+            null
+        );
+
+        // Save the event to SQLite.
+        boolean isNewEvent = webhookEventService.recordEvent(webhookEvent);
+
+        if(!isNewEvent){
+            return ResponseEntity.ok(
+                Map.<String, Object>of(
+                    "Message", "Duplicate webhook event acknowledged",
+                    "Event ID", eventId
+                )
+            );
         }
 
         Map<String, Object> response = Map.of(

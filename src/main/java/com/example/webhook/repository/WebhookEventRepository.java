@@ -14,7 +14,7 @@ public class WebhookEventRepository {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    public void save(WebhookEvent event){
+    public boolean save(WebhookEvent event){
         String sql = """
         INSERT INTO webhook_events (
             id,
@@ -30,9 +30,11 @@ public class WebhookEventRepository {
             failure_reason
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+
+        ON CONFLICT(provider, event_id) DO NOTHING
         """;
 
-        jdbcTemplate.update(
+        int rowsAffected = jdbcTemplate.update(
             sql,
             event.id().toString(),
             event.provider(),
@@ -46,5 +48,6 @@ public class WebhookEventRepository {
             event.processedAt(),
             event.failureReason()
         );
+        return rowsAffected == 1;
     }
 }
