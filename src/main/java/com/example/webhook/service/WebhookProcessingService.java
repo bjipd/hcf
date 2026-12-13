@@ -15,7 +15,7 @@ public class WebhookProcessingService {
     
     public void processEvent(WebhookEvent event) {
         // Step 1: Change status to PROCESSING.
-        boolean statusUpdated = webhookEventService.updateStatus(event.provider(), event.eventId(), "processed");
+        boolean statusUpdated = webhookEventService.updateStatus(event.provider(), event.eventId(), "PROCESSING", null);
 
         if(!statusUpdated){
             throw new IllegalStateException("Unable to update webhook event status to PROCESSING");
@@ -27,7 +27,7 @@ public class WebhookProcessingService {
 
             // Step 3: Change status to PROCESSED.
             boolean finalStatusUpdated = webhookEventService.updateStatus(
-                event.provider(), event.eventId(), "PROCESSED"
+                event.provider(), event.eventId(), "PROCESSED", null
             );
 
             if(!finalStatusUpdated){
@@ -37,7 +37,7 @@ public class WebhookProcessingService {
         }catch(Exception e){
             // Step 4: Change status to FAILED.
             boolean failedStatusUpdated = webhookEventService.updateStatus(
-                event.provider(), event.eventId(), "FAILED"
+                event.provider(), event.eventId(), "FAILED", e.getMessage()
             );
 
             if(!failedStatusUpdated){
@@ -51,7 +51,7 @@ public class WebhookProcessingService {
 
     private void performBusinessOperation(WebhookEvent event) {
 
-        System.out.println("Processing webhook event: " + event.eventId());
+        throw new RuntimeException("Unable to update customer payment record");
 
     }
 }
