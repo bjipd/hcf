@@ -16,4 +16,8 @@ public class WebhookEventService {
     public boolean recordEvent(WebhookEvent event){
         return webhookEventRepository.save(event);
     }
+
+    public boolean updateStatus(String provider, String eventId, String status){
+        return webhookEventRepository.updateStatus(provider, eventId, status) == 1;
+    }
 }
