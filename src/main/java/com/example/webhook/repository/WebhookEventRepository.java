@@ -50,4 +50,14 @@ public class WebhookEventRepository {
         );
         return rowsAffected == 1;
     }
+
+    public int updateStatus(String provider, String eventId, String status){
+        String sql = """
+        UPDATE webhook_events 
+        SET status = ?
+        WHERE provider =  ? 
+        AND event_id = ? """;
+
+        return jdbcTemplate.update(sql, status, provider, eventId);
+    }
 }
