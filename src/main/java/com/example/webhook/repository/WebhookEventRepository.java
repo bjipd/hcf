@@ -3,6 +3,8 @@ package com.example.webhook.repository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import com.example.webhook.model.WebhookEvent;
+
 @Repository
 public class WebhookEventRepository {
 
@@ -10,5 +12,39 @@ public class WebhookEventRepository {
 
     public WebhookEventRepository(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
+    }
+
+    public void save(WebhookEvent event){
+        String sql = """
+        INSERT INTO webhook_events (
+            id,
+            provider,
+            event_id,
+            event_type,
+            payload,
+            timestamp,
+            signature_verified,
+            status,
+            received_at,
+            processed_at,
+            failure_reason
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """;
+
+        jdbcTemplate.update(
+            sql,
+            event.id().toString(),
+            event.provider(),
+            event.eventId(),
+            event.eventType(),
+            event.payload(),
+            event.timestamp(),
+            event.signatureVerified() ? 1 : 0,
+            event.status(),
+            event.receivedAt(),
+            event.processedAt(),
+            event.failureReason()
+        );
     }
 }
