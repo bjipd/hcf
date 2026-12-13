@@ -1,5 +1,7 @@
 package com.example.webhook.repository;
 
+import java.time.Instant;
+
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -51,13 +53,15 @@ public class WebhookEventRepository {
         return rowsAffected == 1;
     }
 
-    public int updateStatus(String provider, String eventId, String status){
+    public int updateStatus(String provider, String eventId, String status, String failureReason){
         String sql = """
         UPDATE webhook_events 
-        SET status = ?
+        SET status = ?,
+        processed_at = CASE WHEN ? = 'PROCESSED' THEN ? ELSE processed_at END,
+        failure_reason = ?
         WHERE provider =  ? 
         AND event_id = ? """;
 
-        return jdbcTemplate.update(sql, status, provider, eventId);
+        return jdbcTemplate.update(sql, status, status, Instant.now().getEpochSecond(), failureReason, provider, eventId);
     }
 }
