@@ -140,7 +140,7 @@ public class WebhookController {
         if(!isNewEvent){
             return ResponseEntity.ok(
                 Map.<String, Object>of(
-                    "Message", "Duplicate webhook event acknowledged",
+                    "Message", "Duplicate webhook event acknowledged/detected",
                     "Event ID", eventId
                 )
             );
