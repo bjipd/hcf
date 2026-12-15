@@ -19,7 +19,6 @@ import com.example.webhook.model.WebhookEvent;
 import com.example.webhook.security.HmacService;
 import com.example.webhook.security.TimestampService;
 import com.example.webhook.service.WebhookEventService;
-import com.example.webhook.service.WebhookProcessingService;
 
 import jakarta.validation.Validator;
 import tools.jackson.core.JacksonException;
@@ -42,22 +41,18 @@ public class WebhookController {
 
     private final WebhookEventService webhookEventService;
 
-    private final WebhookProcessingService webhookProcessingService;
-
     public WebhookController(
         HmacService hmacService, 
         ObjectMapper objectMapper, 
         Validator validator,
         TimestampService timestampService, 
-        WebhookEventService webhookEventService,
-        WebhookProcessingService webhookProcessingService
+        WebhookEventService webhookEventService
     ) {
         this.hmacService = hmacService;
         this.objectMapper = objectMapper;
         this.validator = validator;
         this.timestampService = timestampService;
         this.webhookEventService = webhookEventService;
-        this.webhookProcessingService = webhookProcessingService;
     }
 
     @PostMapping("/payments")
@@ -140,7 +135,7 @@ public class WebhookController {
         );
 
         // Save the event to SQLite.
-        boolean isNewEvent = webhookEventService.recordEvent(webhookEvent);
+        boolean isNewEvent = webhookEventService.recordEventAndCreateOutbox(webhookEvent);
 
         if(!isNewEvent){
             return ResponseEntity.ok(
@@ -151,7 +146,7 @@ public class WebhookController {
             );
         }
 
-        webhookProcessingService.processEvent(webhookEvent);
+        //Allow rabbitMQ process event
 
         Map<String, Object> response = Map.of(
             "Signature", signature,
