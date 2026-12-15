@@ -5,6 +5,9 @@ spring:
   datasource:
     url: jdbc:sqlite:./data/webhook.db
     driver-class-name: org.sqlite.JDBC
+    hikari:
+      data-source-properties:
+        foreign_keys: true
 
   sql:
     init:
@@ -12,3 +15,6 @@ spring:
 
 webhook:
   secret: ${WEBHOOK_SECRET}
+
+
+    
