@@ -13,6 +13,20 @@ spring:
     init:
       mode: always
 
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
+    virtual-host: /
+    # Enable publisher confirmations.
+    publisher-confirm-type: correlated
+    # Enable publisher returns for unroutable messages.
+    publisher-returns: true
+
+    template:
+      mandatory: true
+
 webhook:
   secret: ${WEBHOOK_SECRET}
 
