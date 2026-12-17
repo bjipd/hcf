@@ -1,57 +1,72 @@
+
 package com.example.webhook.service;
 
+import java.util.UUID;
+
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.example.webhook.model.WebhookEvent;
+import com.example.webhook.repository.WebhookEventRepository;
 
 @Service
 public class WebhookProcessingService {
 
-    private final WebhookEventService webhookEventService;
+    private final WebhookEventRepository webhookEventRepository;
 
-    public WebhookProcessingService(WebhookEventService webhookEventService) {
-        this.webhookEventService = webhookEventService;
+    public WebhookProcessingService(
+        WebhookEventRepository webhookEventRepository
+    ) {
+        this.webhookEventRepository = webhookEventRepository;
     }
-    
-    public void processEvent(WebhookEvent event) {
-        // Step 1: Change status to PROCESSING.
-        boolean statusUpdated = webhookEventService.updateStatus(event.provider(), event.eventId(), "PROCESSING", null);
 
-        if(!statusUpdated){
-            throw new IllegalStateException("Unable to update webhook event status to PROCESSING");
-        }
+    @Transactional
+    public boolean processEvent(UUID webhookEventId) {
 
-        try{
-            // Step 2: Perform the business operation.
-            performBusinessOperation(event);
-
-            // Step 3: Change status to PROCESSED.
-            boolean finalStatusUpdated = webhookEventService.updateStatus(
-                event.provider(), event.eventId(), "PROCESSED", null
+        // 1. Retrieve the webhook event from the database.
+        WebhookEvent event = webhookEventRepository
+            .findById(webhookEventId)
+            .orElseThrow(() ->
+                new IllegalArgumentException(
+                    "Webhook event not found: " + webhookEventId
+                )
             );
 
-            if(!finalStatusUpdated){
-                throw new IllegalStateException("Unable to update webhook event status to PROCESSED");
-            }
+        // 2. Attempt to claim the event for processing.
+        int rowsAffected = webhookEventRepository
+            .markAsProcessing(webhookEventId);
 
-        }catch(Exception e){
-            // Step 4: Change status to FAILED.
-            boolean failedStatusUpdated = webhookEventService.updateStatus(
-                event.provider(), event.eventId(), "FAILED", e.getMessage()
-            );
-
-            if(!failedStatusUpdated){
-                throw new IllegalStateException("Unable to update webhook event status to FAILED");
-            }
-
-            // Log the exception or handle it as needed
-            throw new IllegalStateException("Error processing webhook event: " + e.getMessage(), e);
+        // Another delivery may have already claimed or processed it.
+        if (rowsAffected == 0) {
+            return false;
         }
+
+        // 3. Perform the business operation.
+        performBusinessOperation(event);
+
+        // 4. Mark the event as successfully processed.
+        int updatedRows = webhookEventRepository.updateStatus(
+            event.provider(),
+            event.eventId(),
+            "PROCESSED",
+            null
+        );
+
+        if (updatedRows != 1) {
+            throw new IllegalStateException(
+                "Could not mark webhook event as PROCESSED: "
+                    + webhookEventId
+            );
+        }
+
+        return true;
     }
 
     private void performBusinessOperation(WebhookEvent event) {
 
-        throw new RuntimeException("Unable to update customer payment record");
-
+        // Temporary business operation for testing.
+        System.out.println(
+            "Processing webhook event: " + event.eventId()
+        );
     }
 }
