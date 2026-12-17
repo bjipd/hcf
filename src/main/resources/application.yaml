@@ -27,8 +27,15 @@ spring:
     template:
       mandatory: true
 
+    listener:
+      simple:
+        acknowledge-mode: manual
+
 webhook:
   secret: ${WEBHOOK_SECRET}
+  outbox:
+    poll-interval-ms: 1000
+    batch-size: 10
 
 
     
