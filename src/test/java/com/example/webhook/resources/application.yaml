@@ -1,0 +1,46 @@
+
+spring:
+  application:
+    name: webhook
+
+  datasource:
+    url: jdbc:sqlite:./data/webhook-test.db
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      data-source-properties:
+        foreign_keys: true
+        busy_timeout: 5000
+
+  sql:
+    init:
+      mode: always
+
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
+    virtual-host: /
+
+    publisher-confirm-type: correlated
+    publisher-returns: true
+
+    template:
+      mandatory: true
+
+    listener:
+      simple:
+        acknowledge-mode: manual
+        auto-startup: false
+
+webhook:
+  secret: test-secret
+
+  rabbitmq:
+    consumer:
+      enabled: false
+
+  outbox:
+    poll-interval-ms: 1000
+    batch-size: 10
+    enabled: false

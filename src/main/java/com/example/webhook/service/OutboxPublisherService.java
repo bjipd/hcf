@@ -7,13 +7,18 @@ import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 import com.example.webhook.messaging.RabbitMQMessagePublisher;
 import com.example.webhook.model.OutboxEvent;
 import com.example.webhook.model.PendingOutboxEvent;
 import com.example.webhook.repository.OutboxEventRepository;
 
-
+@ConditionalOnProperty(
+    name = "webhook.outbox.enabled",
+    havingValue = "true",
+    matchIfMissing = true
+)
 
 @Service
 public class OutboxPublisherService {

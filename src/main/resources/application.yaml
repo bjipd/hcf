@@ -1,3 +1,4 @@
+
 spring:
   application:
     name: webhook
@@ -8,6 +9,7 @@ spring:
     hikari:
       data-source-properties:
         foreign_keys: true
+        busy_timeout: 5000
 
   sql:
     init:
@@ -19,9 +21,8 @@ spring:
     username: guest
     password: guest
     virtual-host: /
-    # Enable publisher confirmations.
+
     publisher-confirm-type: correlated
-    # Enable publisher returns for unroutable messages.
     publisher-returns: true
 
     template:
@@ -33,9 +34,12 @@ spring:
 
 webhook:
   secret: ${WEBHOOK_SECRET}
+
+  rabbitmq:
+    consumer:
+      enabled: true
+
   outbox:
     poll-interval-ms: 1000
     batch-size: 10
-
-
-    
+    enabled: true
