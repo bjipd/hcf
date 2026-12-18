@@ -19,13 +19,15 @@ import com.example.webhook.repository.OutboxEventRepository;
     havingValue = "true",
     matchIfMissing = true
 )
-
 @Service
 public class OutboxPublisherService {
 
+    private static final int MAX_ATTEMPTS = 5;
+
+    private static final long LEASE_DURATION_SECONDS = 60;
+
     @Value("${webhook.outbox.batch-size:10}")
     private int batchSize;
-    private static final int MAX_ATTEMPTS = 5;
 
     private final OutboxEventRepository outboxEventRepository;
     private final RabbitMQMessagePublisher rabbitMQMessagePublisher;
@@ -41,39 +43,44 @@ public class OutboxPublisherService {
     @Scheduled(fixedDelayString = "${webhook.outbox.poll-interval-ms:1000}")
     public void publishPendingEvents() {
 
-        // 1. Get the current time.
         long currentTime = Instant.now().getEpochSecond();
 
-        // 2. Retrieve eligible outbox events.
         List<PendingOutboxEvent> pendingEvents =
             outboxEventRepository.findPendingEvents(
                 currentTime,
                 batchSize
             );
 
-        // 3. Process each event independently.
         for (PendingOutboxEvent pendingEvent : pendingEvents) {
 
             OutboxEvent outboxEvent = pendingEvent.outboxEvent();
 
-            // 4. Claim the event before publishing it.
-            boolean claimed = outboxEventRepository.markAsPublishing(
-                outboxEvent.id()
+            long claimTime = Instant.now().getEpochSecond();
+
+            long leaseUntil =
+                claimTime + LEASE_DURATION_SECONDS;
+
+            // The database returns the actual attempt number.
+            Integer claimedAttempt = outboxEventRepository.markAsPublishing(
+                outboxEvent.id(),
+                claimTime,
+                leaseUntil
             );
 
-            if (!claimed) {
+            // Null means another publisher claimed it,
+            // or the event is no longer eligible.
+            if (claimedAttempt == null) {
                 continue;
             }
 
             try {
-                // 5. Publish the associated webhook event ID.
+
                 boolean published = rabbitMQMessagePublisher.publishMessage(
                     pendingEvent.webhookEvent().id()
                 );
 
                 if (published) {
 
-                    // 6. Mark the outbox event as published.
                     boolean updated = outboxEventRepository.markAsPublished(
                         outboxEvent.id()
                     );
@@ -91,9 +98,9 @@ public class OutboxPublisherService {
 
                 } else {
 
-                    // 7. Record the failed publication for retry.
                     recordFailure(
-                        outboxEvent,
+                        outboxEvent.id(),
+                        claimedAttempt,
                         "RabbitMQ publication was not confirmed "
                         + "or the message was returned."
                     );
@@ -101,9 +108,9 @@ public class OutboxPublisherService {
 
             } catch (Exception exception) {
 
-                // 8. Handle an unexpected error for this event.
                 recordFailure(
-                    outboxEvent,
+                    outboxEvent.id(),
+                    claimedAttempt,
                     exception.getMessage() != null
                         ? exception.getMessage()
                         : "Unexpected publication error."
@@ -113,19 +120,17 @@ public class OutboxPublisherService {
     }
 
     private void recordFailure(
-            OutboxEvent outboxEvent,
+            java.util.UUID outboxEventId,
+            int claimedAttempt,
             String errorMessage) {
 
-        int nextAttempt = outboxEvent.attempts() + 1;
-
-        long retryDelay = calculateRetryDelay(nextAttempt);
+        long retryDelay = calculateRetryDelay(claimedAttempt);
 
         long nextAttemptAt =
             Instant.now().getEpochSecond() + retryDelay;
 
         boolean updated = outboxEventRepository.markAsFailed(
-            outboxEvent.id(),
-            nextAttempt,
+            outboxEventId,
             nextAttemptAt,
             errorMessage
         );
@@ -133,14 +138,14 @@ public class OutboxPublisherService {
         if (updated) {
             System.err.println(
                 "Outbox publication failed. Attempt: "
-                + nextAttempt
+                + claimedAttempt
                 + "/" + MAX_ATTEMPTS
-                + ". Event: " + outboxEvent.id()
+                + ". Event: " + outboxEventId
             );
         } else {
             System.err.println(
                 "Could not update failed outbox event: "
-                + outboxEvent.id()
+                + outboxEventId
             );
         }
     }

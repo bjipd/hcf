@@ -10,5 +10,6 @@ public record OutboxEvent(
     long createdAt,
     Long publishedAt,
     Long nextAttemptAt,
+    Long leaseUntil,
     String lastError
 ) {}

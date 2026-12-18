@@ -3,6 +3,7 @@ package com.example.webhook.repository;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -10,7 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import com.example.webhook.model.WebhookEvent;
+import com.example.webhook.model.PendingOutboxEvent;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -18,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class OutboxEventRepositoryTest {
 
     @Autowired
-    private WebhookEventRepository webhookEventRepository;
+    private OutboxEventRepository outboxEventRepository;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -47,78 +48,383 @@ class OutboxEventRepositoryTest {
             """;
 
         UUID webhookEventId = UUID.randomUUID();
-        String eventId = "evt_repository_test_" + UUID.randomUUID();
+        String eventId = "evt_outbox_test_" + UUID.randomUUID();
 
         long currentTime = Instant.now().getEpochSecond();
 
         byte[] payload =
-                "{\"event\":\"charge.success\"}"
-                        .getBytes(StandardCharsets.UTF_8);
+            "{\"event\":\"charge.success\"}"
+                .getBytes(StandardCharsets.UTF_8);
 
         jdbcTemplate.update(
-                sql,
-                webhookEventId.toString(),
-                "PAYSTACK",
-                eventId,
-                "charge.success",
-                payload,
-                currentTime,
-                1,
-                "RECEIVED",
-                currentTime,
-                null,
-                null
+            sql,
+            webhookEventId.toString(),
+            "PAYSTACK",
+            eventId,
+            "charge.success",
+            payload,
+            currentTime,
+            1,
+            "RECEIVED",
+            currentTime,
+            null,
+            null
         );
 
         return webhookEventId;
     }
 
-    @Test
-    void shouldFindWebhookEventById() {
+    /**
+     * Inserts an outbox event linked to a webhook event.
+     * Allows individual tests to control its status and retry information.
+     */
+    private UUID insertTestOutboxEvent(
+            String status,
+            int attempts,
+            Long nextAttemptAt,
+            Long leaseUntil) {
 
-        // Arrange: Insert a webhook event.
+        String sql = """
+            INSERT INTO outbox_events (
+                id,
+                webhook_event_id,
+                status,
+                attempts,
+                created_at,
+                published_at,
+                next_attempt_at,
+                lease_until,
+                last_error
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """;
+
+        UUID outboxEventId = UUID.randomUUID();
         UUID webhookEventId = insertTestWebhookEvent();
 
-        // Act: Retrieve the event using its UUID.
-        var result = webhookEventRepository.findById(webhookEventId);
+        long currentTime = Instant.now().getEpochSecond();
 
-        // Assert: Verify that the event was found.
-        assertTrue(result.isPresent());
+        jdbcTemplate.update(
+            sql,
+            outboxEventId.toString(),
+            webhookEventId.toString(),
+            status,
+            attempts,
+            currentTime,
+            null,
+            nextAttemptAt,
+            leaseUntil,
+            null
+        );
 
-        WebhookEvent event = result.orElseThrow();
+        return outboxEventId;
+    }
 
-        assertEquals(webhookEventId, event.id());
-        assertEquals("PAYSTACK", event.provider());
-        assertEquals("charge.success", event.eventType());
-        assertEquals("RECEIVED", event.status());
-        assertNull(event.processedAt());
+    /**
+     * Checks whether a particular outbox event appears in the
+     * list returned by findPendingEvents().
+     */
+    private boolean containsOutboxEvent(
+            List<PendingOutboxEvent> events,
+            UUID outboxEventId) {
+
+        return events.stream()
+            .anyMatch(event ->
+                event.outboxEvent().id().equals(outboxEventId));
     }
 
     @Test
-    void shouldReturnEmptyWhenWebhookEventDoesNotExist() {
+    void shouldFindPendingOutboxEvents() {
 
-        // Arrange: Generate an ID that does not exist.
-        UUID unknownId = UUID.randomUUID();
+        // Arrange: Create a PENDING outbox event.
+        UUID outboxEventId = insertTestOutboxEvent(
+            "PENDING", 0, null, null
+        );
 
-        // Act: Search for the event.
-        var result = webhookEventRepository.findById(unknownId);
+        long currentTime = Instant.now().getEpochSecond();
 
-        // Assert: No event should be returned.
-        assertTrue(result.isEmpty());
+        // Act: Retrieve pending events.
+        List<PendingOutboxEvent> events =
+            outboxEventRepository.findPendingEvents(currentTime, 1000);
+
+        // Assert: Our event should be included.
+        assertTrue(containsOutboxEvent(events, outboxEventId));
     }
 
     @Test
-    void shouldPreserveNullProcessedAt() {
+    void shouldMarkEventAsPublishing() {
 
-        // Arrange: Insert an event whose processed_at is NULL.
-        UUID webhookEventId = insertTestWebhookEvent();
+        // Arrange: Create a PENDING event.
+        UUID outboxEventId = insertTestOutboxEvent(
+            "PENDING", 0, null, null
+        );
 
-        // Act: Retrieve the event.
-        WebhookEvent event = webhookEventRepository
-                .findById(webhookEventId)
-                .orElseThrow();
+        long currentTime = Instant.now().getEpochSecond();
+        long leaseUntil = currentTime + 60;
 
-        // Assert: NULL in SQLite must remain null in Java.
-        assertNull(event.processedAt());
+        // Act: Claim the event for publication.
+        Integer claimedAttempt = outboxEventRepository.markAsPublishing(
+            outboxEventId,
+            currentTime,
+            leaseUntil
+        );
+
+        // Assert: The database should return the first attempt number.
+        assertEquals(1, claimedAttempt);
+
+        String status = jdbcTemplate.queryForObject(
+            "SELECT status FROM outbox_events WHERE id = ?",
+            String.class,
+            outboxEventId.toString()
+        );
+
+        Long savedLease = jdbcTemplate.queryForObject(
+            "SELECT lease_until FROM outbox_events WHERE id = ?",
+            Long.class,
+            outboxEventId.toString()
+        );
+
+        Integer savedAttempts = jdbcTemplate.queryForObject(
+            "SELECT attempts FROM outbox_events WHERE id = ?",
+            Integer.class,
+            outboxEventId.toString()
+        );
+
+        assertEquals("PUBLISHING", status);
+        assertEquals(leaseUntil, savedLease);
+        assertEquals(1, savedAttempts);
+    }
+
+    @Test
+    void shouldMarkEventAsPublished() {
+
+        // Arrange: Create an event already claimed for publication.
+        UUID outboxEventId = insertTestOutboxEvent(
+            "PUBLISHING", 0, null,
+            Instant.now().getEpochSecond() + 60
+        );
+
+        // Act: Mark the event as published.
+        boolean updated =
+            outboxEventRepository.markAsPublished(outboxEventId);
+
+        // Assert: The event should be PUBLISHED.
+        assertTrue(updated);
+
+        String status = jdbcTemplate.queryForObject(
+            "SELECT status FROM outbox_events WHERE id = ?",
+            String.class,
+            outboxEventId.toString()
+        );
+
+        Long leaseUntil = jdbcTemplate.queryForObject(
+            "SELECT lease_until FROM outbox_events WHERE id = ?",
+            Long.class,
+            outboxEventId.toString()
+        );
+
+        Long lastErrorCount = jdbcTemplate.queryForObject(
+            """
+            SELECT COUNT(*)
+            FROM outbox_events
+            WHERE id = ?
+            AND last_error IS NOT NULL
+            """,
+            Long.class,
+            outboxEventId.toString()
+        );
+
+        assertEquals("PUBLISHED", status);
+        assertNull(leaseUntil);
+        assertEquals(0L, lastErrorCount);
+    }
+
+    @Test
+    void shouldMarkEventAsFailed() {
+
+        // Arrange: Create a PENDING event.
+        UUID outboxEventId = insertTestOutboxEvent(
+            "PENDING", 0, null, null
+        );
+
+        long currentTime = Instant.now().getEpochSecond();
+        long leaseUntil = currentTime + 60;
+
+        // First claim the event.
+        Integer claimedAttempt = outboxEventRepository.markAsPublishing(
+            outboxEventId,
+            currentTime,
+            leaseUntil
+        );
+
+        assertEquals(1, claimedAttempt);
+
+        long nextAttemptAt = Instant.now().getEpochSecond() + 5;
+        String errorMessage = "RabbitMQ publication failed";
+
+        // Act: Mark the event as failed.
+        boolean updated = outboxEventRepository.markAsFailed(
+            outboxEventId,
+            nextAttemptAt,
+            errorMessage
+        );
+
+        // Assert: Verify its failure information.
+        assertTrue(updated);
+
+        String status = jdbcTemplate.queryForObject(
+            "SELECT status FROM outbox_events WHERE id = ?",
+            String.class,
+            outboxEventId.toString()
+        );
+
+        Integer savedAttempts = jdbcTemplate.queryForObject(
+            "SELECT attempts FROM outbox_events WHERE id = ?",
+            Integer.class,
+            outboxEventId.toString()
+        );
+
+        Long savedNextAttemptAt = jdbcTemplate.queryForObject(
+            "SELECT next_attempt_at FROM outbox_events WHERE id = ?",
+            Long.class,
+            outboxEventId.toString()
+        );
+
+        Long savedLease = jdbcTemplate.queryForObject(
+            "SELECT lease_until FROM outbox_events WHERE id = ?",
+            Long.class,
+            outboxEventId.toString()
+        );
+
+        String savedError = jdbcTemplate.queryForObject(
+            "SELECT last_error FROM outbox_events WHERE id = ?",
+            String.class,
+            outboxEventId.toString()
+        );
+
+        assertEquals("FAILED", status);
+
+        // The attempt count must remain 1.
+        // markAsPublishing() already incremented it.
+        assertEquals(1, savedAttempts);
+
+        assertEquals(nextAttemptAt, savedNextAttemptAt);
+        assertNull(savedLease);
+        assertEquals(errorMessage, savedError);
+    }
+
+    @Test
+    void shouldOnlyFindFailedEventsWhoseRetryTimeHasArrived() {
+
+        // Arrange: Create one due event and one event not yet due.
+        long currentTime = Instant.now().getEpochSecond();
+
+        UUID dueEventId = insertTestOutboxEvent(
+            "FAILED", 1, currentTime - 10, null
+        );
+
+        UUID futureEventId = insertTestOutboxEvent(
+            "FAILED", 1, currentTime + 300, null
+        );
+
+        // Act: Retrieve events that are ready for retry.
+        List<PendingOutboxEvent> events =
+            outboxEventRepository.findPendingEvents(currentTime, 1000);
+
+        // Assert: Only the due event should be included.
+        assertTrue(containsOutboxEvent(events, dueEventId));
+        assertFalse(containsOutboxEvent(events, futureEventId));
+    }
+
+    @Test
+    void shouldExcludeEventsThatReachedMaximumAttempts() {
+
+        // Arrange: Create a PENDING event with five attempts.
+        UUID outboxEventId = insertTestOutboxEvent(
+            "PENDING", 5, null, null
+        );
+
+        long currentTime = Instant.now().getEpochSecond();
+
+        // Act: Retrieve events ready for publication.
+        List<PendingOutboxEvent> events =
+            outboxEventRepository.findPendingEvents(currentTime, 1000);
+
+        // Assert: The event must not be returned.
+        assertFalse(containsOutboxEvent(events, outboxEventId));
+    }
+
+    @Test
+    void shouldRecoverPublishingEventWhoseLeaseHasExpired() {
+
+        // Arrange: Create a PUBLISHING event with an expired lease.
+        long currentTime = Instant.now().getEpochSecond();
+
+        UUID outboxEventId = insertTestOutboxEvent(
+            "PUBLISHING", 0, null, currentTime - 10
+        );
+
+        // Act: Find events eligible for recovery.
+        List<PendingOutboxEvent> events =
+            outboxEventRepository.findPendingEvents(currentTime, 1000);
+
+        // Assert: The expired event should be found.
+        assertTrue(containsOutboxEvent(events, outboxEventId));
+
+        // Act: Claim the expired event again.
+        long newLeaseUntil = currentTime + 60;
+
+        Integer claimedAttempt = outboxEventRepository.markAsPublishing(
+            outboxEventId,
+            currentTime,
+            newLeaseUntil
+        );
+
+        // Assert: The event should successfully be reclaimed.
+        assertEquals(1, claimedAttempt);
+
+        Long savedLease = jdbcTemplate.queryForObject(
+            "SELECT lease_until FROM outbox_events WHERE id = ?",
+            Long.class,
+            outboxEventId.toString()
+        );
+
+        Integer savedAttempts = jdbcTemplate.queryForObject(
+            "SELECT attempts FROM outbox_events WHERE id = ?",
+            Integer.class,
+            outboxEventId.toString()
+        );
+
+        assertEquals(newLeaseUntil, savedLease);
+        assertEquals(1, savedAttempts);
+    }
+
+    @Test
+    void shouldNotRecoverPublishingEventWhoseLeaseHasNotExpired() {
+
+        // Arrange: Create a PUBLISHING event with a future lease.
+        long currentTime = Instant.now().getEpochSecond();
+        long existingLeaseUntil = currentTime + 120;
+
+        UUID outboxEventId = insertTestOutboxEvent(
+            "PUBLISHING", 0, null, existingLeaseUntil
+        );
+
+        // Act: Find events eligible for recovery.
+        List<PendingOutboxEvent> events =
+            outboxEventRepository.findPendingEvents(currentTime, 1000);
+
+        // Assert: The event should not be returned.
+        assertFalse(containsOutboxEvent(events, outboxEventId));
+
+        // Act: Attempt to claim the event before its lease expires.
+        Integer claimedAttempt = outboxEventRepository.markAsPublishing(
+            outboxEventId,
+            currentTime,
+            currentTime + 60
+        );
+
+        // Assert: The claim must fail.
+        assertNull(claimedAttempt);
     }
 }

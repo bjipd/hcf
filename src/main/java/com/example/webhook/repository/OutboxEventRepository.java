@@ -28,9 +28,9 @@ public class OutboxEventRepository {
         String sql = """
             INSERT INTO outbox_events (
                 id, webhook_event_id, status, attempts, created_at,
-                published_at, next_attempt_at, last_error
+                published_at, next_attempt_at, lease_until, last_error
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
         int rowsAffected = jdbcTemplate.update(
@@ -42,6 +42,7 @@ public class OutboxEventRepository {
             outboxEvent.createdAt(),
             outboxEvent.publishedAt(),
             outboxEvent.nextAttemptAt(),
+            outboxEvent.leaseUntil(),
             outboxEvent.lastError()
         );
 
@@ -60,6 +61,7 @@ public class OutboxEventRepository {
                 o.created_at,
                 o.published_at,
                 o.next_attempt_at,
+                o.lease_until,
                 o.last_error,
 
                 w.id AS webhook_id,
@@ -78,11 +80,21 @@ public class OutboxEventRepository {
             JOIN webhook_events w ON o.webhook_event_id = w.id
 
             WHERE
-                o.status IN ('PENDING', 'FAILED')
-                AND o.attempts < 5
+                o.attempts < 5
                 AND (
-                    o.next_attempt_at IS NULL
-                    OR o.next_attempt_at <= ?
+                    (
+                        o.status IN ('PENDING', 'FAILED')
+                        AND (
+                            o.next_attempt_at IS NULL
+                            OR o.next_attempt_at <= ?
+                        )
+                    )
+                    OR
+                    (
+                        o.status = 'PUBLISHING'
+                        AND o.lease_until IS NOT NULL
+                        AND o.lease_until <= ?
+                    )
                 )
 
             ORDER BY o.created_at ASC
@@ -101,6 +113,7 @@ public class OutboxEventRepository {
                     resultSet.getLong("created_at"),
                     getNullableLong(resultSet, "published_at"),
                     getNullableLong(resultSet, "next_attempt_at"),
+                    getNullableLong(resultSet, "lease_until"),
                     resultSet.getString("last_error")
                 );
 
@@ -124,26 +137,60 @@ public class OutboxEventRepository {
                 );
             },
             currentTime,
+            currentTime,
             batchSize
         );
     }
 
-    public boolean markAsPublishing(UUID outboxEventId) {
+    /**
+     * Claims an eligible outbox event.
+     *
+     * The database increments attempts and returns the new value.
+     * A null result means the event could not be claimed.
+     */
+    public Integer markAsPublishing(
+            UUID outboxEventId,
+            long currentTime,
+            long leaseUntil) {
 
         String sql = """
             UPDATE outbox_events
             SET status = 'PUBLISHING',
-                next_attempt_at = NULL
+                attempts = attempts + 1,
+                next_attempt_at = NULL,
+                lease_until = ?
             WHERE id = ?
-            AND status IN ('PENDING', 'FAILED')
+            AND attempts < 5
+            AND (
+                (
+                    status IN ('PENDING', 'FAILED')
+                    AND (
+                        next_attempt_at IS NULL
+                        OR next_attempt_at <= ?
+                    )
+                )
+                OR
+                (
+                    status = 'PUBLISHING'
+                    AND lease_until IS NOT NULL
+                    AND lease_until <= ?
+                )
+            )
+            RETURNING attempts
             """;
 
-        int rowsAffected = jdbcTemplate.update(
+        List<Integer> claimedAttempts = jdbcTemplate.query(
             sql,
-            outboxEventId.toString()
+            (resultSet, rowNum) -> resultSet.getInt("attempts"),
+            leaseUntil,
+            outboxEventId.toString(),
+            currentTime,
+            currentTime
         );
 
-        return rowsAffected == 1;
+        return claimedAttempts.isEmpty()
+            ? null
+            : claimedAttempts.get(0);
     }
 
     public boolean markAsPublished(UUID outboxEventId) {
@@ -152,6 +199,7 @@ public class OutboxEventRepository {
             UPDATE outbox_events
             SET status = 'PUBLISHED',
                 published_at = ?,
+                lease_until = NULL,
                 last_error = NULL
             WHERE id = ?
             AND status = 'PUBLISHING'
@@ -166,17 +214,22 @@ public class OutboxEventRepository {
         return rowsAffected == 1;
     }
 
+    /**
+     * Marks a claimed publication attempt as failed.
+     *
+     * The attempts column is deliberately not updated here.
+     * It was already incremented atomically during the claim.
+     */
     public boolean markAsFailed(
             UUID outboxEventId,
-            int attempts,
             long nextAttemptAt,
             String lastError) {
 
         String sql = """
             UPDATE outbox_events
             SET status = 'FAILED',
-                attempts = ?,
                 next_attempt_at = ?,
+                lease_until = NULL,
                 last_error = ?
             WHERE id = ?
             AND status = 'PUBLISHING'
@@ -184,7 +237,6 @@ public class OutboxEventRepository {
 
         int rowsAffected = jdbcTemplate.update(
             sql,
-            attempts,
             nextAttemptAt,
             lastError,
             outboxEventId.toString()

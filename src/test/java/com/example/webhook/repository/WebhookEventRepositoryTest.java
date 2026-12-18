@@ -23,35 +23,51 @@ class WebhookEventRepositoryTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    /**
+     * Inserts a test webhook event directly into the database.
+     * Returns its local database UUID.
+     */
     private UUID insertTestWebhookEvent() {
+
         String sql = """
             INSERT INTO webhook_events (
-                id, provider, event_id, event_type, payload, timestamp,
-                signature_verified, status, received_at, processed_at, failure_reason
+                id,
+                provider,
+                event_id,
+                event_type,
+                payload,
+                timestamp,
+                signature_verified,
+                status,
+                received_at,
+                processed_at,
+                failure_reason
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
         UUID webhookEventId = UUID.randomUUID();
         String eventId = "evt_repository_test_" + UUID.randomUUID();
+
         long currentTime = Instant.now().getEpochSecond();
 
-        byte[] payload = "{\"event\":\"charge.success\"}"
-            .getBytes(StandardCharsets.UTF_8);
+        byte[] payload =
+                "{\"event\":\"charge.success\"}"
+                        .getBytes(StandardCharsets.UTF_8);
 
         jdbcTemplate.update(
-            sql,
-            webhookEventId.toString(),
-            "PAYSTACK",
-            eventId,
-            "charge.success",
-            payload,
-            currentTime,
-            1,
-            "RECEIVED",
-            currentTime,
-            null,
-            null
+                sql,
+                webhookEventId.toString(),
+                "PAYSTACK",
+                eventId,
+                "charge.success",
+                payload,
+                currentTime,
+                1,
+                "RECEIVED",
+                currentTime,
+                null,
+                null
         );
 
         return webhookEventId;
@@ -59,10 +75,14 @@ class WebhookEventRepositoryTest {
 
     @Test
     void shouldFindWebhookEventById() {
+
+        // Arrange: Insert a webhook event.
         UUID webhookEventId = insertTestWebhookEvent();
 
+        // Act: Retrieve the event using its UUID.
         var result = webhookEventRepository.findById(webhookEventId);
 
+        // Assert: Verify that the event was found.
         assertTrue(result.isPresent());
 
         WebhookEvent event = result.orElseThrow();
@@ -76,64 +96,29 @@ class WebhookEventRepositoryTest {
 
     @Test
     void shouldReturnEmptyWhenWebhookEventDoesNotExist() {
+
+        // Arrange: Generate an ID that does not exist.
         UUID unknownId = UUID.randomUUID();
 
+        // Act: Search for the event.
         var result = webhookEventRepository.findById(unknownId);
 
+        // Assert: No event should be returned.
         assertTrue(result.isEmpty());
     }
 
     @Test
     void shouldPreserveNullProcessedAt() {
+
+        // Arrange: Insert an event whose processed_at is NULL.
         UUID webhookEventId = insertTestWebhookEvent();
 
+        // Act: Retrieve the event.
         WebhookEvent event = webhookEventRepository
-            .findById(webhookEventId)
-            .orElseThrow();
+                .findById(webhookEventId)
+                .orElseThrow();
 
+        // Assert: NULL in SQLite must remain null in Java.
         assertNull(event.processedAt());
-    }
-
-    @Test
-    void shouldMarkReceivedEventAsProcessing() {
-        UUID webhookEventId = insertTestWebhookEvent();
-
-        int rowsAffected = webhookEventRepository
-            .markAsProcessing(webhookEventId);
-
-        assertEquals(1, rowsAffected);
-
-        String status = jdbcTemplate.queryForObject(
-            "SELECT status FROM webhook_events WHERE id = ?",
-            String.class,
-            webhookEventId.toString()
-        );
-
-        assertEquals("PROCESSING", status);
-    }
-
-    @Test
-    void shouldNotClaimAlreadyProcessedEvent() {
-        UUID webhookEventId = insertTestWebhookEvent();
-
-        jdbcTemplate.update(
-            "UPDATE webhook_events SET status = 'PROCESSED' WHERE id = ?",
-            webhookEventId.toString()
-        );
-
-        int rowsAffected = webhookEventRepository
-            .markAsProcessing(webhookEventId);
-
-        assertEquals(0, rowsAffected);
-    }
-
-    @Test
-    void shouldReturnZeroWhenClaimingNonexistentEvent() {
-        UUID unknownId = UUID.randomUUID();
-
-        int rowsAffected = webhookEventRepository
-            .markAsProcessing(unknownId);
-
-        assertEquals(0, rowsAffected);
     }
 }

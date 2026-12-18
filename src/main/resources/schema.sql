@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS outbox_events (
 
     next_attempt_at INTEGER,
 
+    lease_until INTEGER,
+
     last_error TEXT,
 
     FOREIGN KEY (webhook_event_id)
