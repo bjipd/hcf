@@ -33,4 +33,15 @@ public class OutboxEventService {
 
         return outboxEventRepository.save(outboxEvent);
     }
+
+     /**
+      * * Manually retries an outbox event that exhausted its attempts.
+      * *
+      * * @ param outboxEventId ID of the outbox event to retry
+      * * @ return true if the event was successfully reset for retry
+      **/
+
+     public boolean retryExhaustedEvent(UUID outboxEventId) {
+        return outboxEventRepository.retryExhaustedEvent(outboxEventId);
+     }
 }

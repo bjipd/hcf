@@ -427,4 +427,107 @@ class OutboxEventRepositoryTest {
         // Assert: The claim must fail.
         assertNull(claimedAttempt);
     }
+
+    @Test
+void shouldManuallyRetryExhaustedOutboxEvent() {
+
+    // Arrange: Create an event that exhausted five attempts.
+    long currentTime = Instant.now().getEpochSecond();
+
+    UUID outboxEventId = insertTestOutboxEvent(
+        "FAILED", 5, currentTime + 300, null
+    );
+
+    String previousError = "RabbitMQ connection refused";
+
+    jdbcTemplate.update(
+        "UPDATE outbox_events SET last_error = ? WHERE id = ?",
+        previousError,
+        outboxEventId.toString()
+    );
+
+    // Act: Manually retry the exhausted event.
+    boolean retried = outboxEventRepository.retryExhaustedEvent(
+        outboxEventId
+    );
+
+    // Assert: The retry operation should succeed.
+    assertTrue(retried);
+
+    String status = jdbcTemplate.queryForObject(
+        "SELECT status FROM outbox_events WHERE id = ?",
+        String.class,
+        outboxEventId.toString()
+    );
+
+    Integer attempts = jdbcTemplate.queryForObject(
+        "SELECT attempts FROM outbox_events WHERE id = ?",
+        Integer.class,
+        outboxEventId.toString()
+    );
+
+    Long nextAttemptAt = jdbcTemplate.queryForObject(
+        "SELECT next_attempt_at FROM outbox_events WHERE id = ?",
+        Long.class,
+        outboxEventId.toString()
+    );
+
+    Long leaseUntil = jdbcTemplate.queryForObject(
+        "SELECT lease_until FROM outbox_events WHERE id = ?",
+        Long.class,
+        outboxEventId.toString()
+    );
+
+    String lastError = jdbcTemplate.queryForObject(
+        "SELECT last_error FROM outbox_events WHERE id = ?",
+        String.class,
+        outboxEventId.toString()
+    );
+
+    assertEquals("PENDING", status);
+    assertEquals(0, attempts);
+    assertNull(nextAttemptAt);
+    assertNull(leaseUntil);
+    assertNull(lastError);
+
+    // Verify that the publisher can now find the event.
+    List<PendingOutboxEvent> events =
+        outboxEventRepository.findPendingEvents(currentTime, 1000);
+
+    assertTrue(containsOutboxEvent(events, outboxEventId));
+}
+
+@Test
+void shouldNotManuallyRetryEventThatHasNotExhaustedAttempts() {
+
+    // Arrange: Create a FAILED event with only three attempts.
+    long currentTime = Instant.now().getEpochSecond();
+
+    UUID outboxEventId = insertTestOutboxEvent(
+        "FAILED", 3, currentTime + 300, null
+    );
+
+    // Act: Attempt manual recovery.
+    boolean retried = outboxEventRepository.retryExhaustedEvent(
+        outboxEventId
+    );
+
+    // Assert: The operation should be rejected.
+    assertFalse(retried);
+
+    String status = jdbcTemplate.queryForObject(
+        "SELECT status FROM outbox_events WHERE id = ?",
+        String.class,
+        outboxEventId.toString()
+    );
+
+    Integer attempts = jdbcTemplate.queryForObject(
+        "SELECT attempts FROM outbox_events WHERE id = ?",
+        Integer.class,
+        outboxEventId.toString()
+    );
+
+    assertEquals("FAILED", status);
+    assertEquals(3, attempts);
+}
 }
