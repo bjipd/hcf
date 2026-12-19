@@ -262,4 +262,30 @@ public class OutboxEventRepository {
 
         return value;
     }
+
+    /**
+     * * Manually retries an outbox event that exhausted its attempts.
+     * *
+     * * Resets the retry state so the scheduled publisher
+     * * can attempt publication again.
+     * */
+
+    public boolean retryExhaustedEvent(UUID outboxEventId) {
+
+        String sql = """
+            UPDATE outbox_events
+            SET status = 'PENDING',
+                attempts = 0,
+                next_attempt_at = NULL,
+                lease_until = NULL,
+                last_error = NULL
+            WHERE id = ?
+            AND status = 'FAILED'
+            AND attempts >= 5
+        """;
+
+        int rowsAffected = jdbcTemplate.update(sql, outboxEventId.toString());
+
+        return rowsAffected == 1;
+    }
 }
