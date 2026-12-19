@@ -44,3 +44,6 @@ webhook:
     poll-interval-ms: 1000
     batch-size: 10
     enabled: false
+jwt:
+  secret: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  access-token-minutes: 15
