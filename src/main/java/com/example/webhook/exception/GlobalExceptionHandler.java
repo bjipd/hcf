@@ -6,12 +6,12 @@ import java.util.Map;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-// This class handles exceptions globally across REST controllers.
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
@@ -41,6 +41,18 @@ public class GlobalExceptionHandler {
 
         return ResponseEntity
             .status(HttpStatus.CONFLICT)
+            .body(response);
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<Map<String, String>> handleAuthenticationFailure(
+        AuthenticationException exception
+    ) {
+        Map<String, String> response = new LinkedHashMap<>();
+        response.put("message", "Invalid username or password");
+
+        return ResponseEntity
+            .status(HttpStatus.UNAUTHORIZED)
             .body(response);
     }
 }

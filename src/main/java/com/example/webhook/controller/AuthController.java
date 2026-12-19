@@ -1,3 +1,4 @@
+
 package com.example.webhook.controller;
 
 import java.net.URI;
@@ -11,6 +12,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.validation.Valid;
 
+import com.example.webhook.dto.auth.LoginRequest;
+import com.example.webhook.dto.auth.LoginResponse;
 import com.example.webhook.dto.auth.RegisterRequest;
 import com.example.webhook.dto.auth.RegisterResponse;
 import com.example.webhook.service.AuthService;
@@ -39,5 +42,14 @@ public class AuthController {
         return ResponseEntity
             .created(URI.create("/api/users/" + userId))
             .body(response);
+    }
+
+    @PostMapping("/login")
+    public ResponseEntity<LoginResponse> login(
+        @Valid @RequestBody LoginRequest request
+    ) {
+        LoginResponse response = authService.login(request);
+
+        return ResponseEntity.ok(response);
     }
 }

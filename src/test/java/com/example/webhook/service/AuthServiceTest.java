@@ -6,11 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doReturn;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.example.webhook.dto.auth.RegisterRequest;
@@ -24,7 +26,7 @@ class AuthServiceTest {
     @Autowired
     private AuthService authService;
 
-    @Autowired
+    @MockitoSpyBean
     private UserRepository userRepository;
 
     @Autowired
@@ -125,6 +127,35 @@ class AuthServiceTest {
 
         assertFalse(
             user.passwordHash().equals("MaryPassword123")
+        );
+    }
+
+    @Test
+    void shouldHandleDatabaseDuplicateWhenExistenceCheckMissesIt() {
+
+        authService.register(
+            new RegisterRequest(
+                "peter",
+                "peter@example.com",
+                "PeterPassword123"
+            )
+        );
+
+        // Simulate a race condition:
+        // The existence check incorrectly reports that the username is available.
+        doReturn(false)
+            .when(userRepository)
+            .existsByUsername("peter");
+
+        assertThrows(
+            UserAlreadyExistsException.class,
+            () -> authService.register(
+                new RegisterRequest(
+                    "peter",
+                    "another@example.com",
+                    "AnotherPassword123"
+                )
+            )
         );
     }
 }
